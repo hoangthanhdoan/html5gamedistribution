@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Geometry Rush (Parent Player - Local Debug)</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <style>
+    html, body { height: 100%; margin: 0; padding: 0; background: #000; overflow: hidden; }
+    #game {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      border: 0; box-sizing: border-box;
+    }
+  </style>
+</head>
+<body>
+  <!-- TRANG CHA: chỉ chỉnh ở đây. Game chạy trong iframe. -->
+  <iframe id="game" allow="autoplay" allowfullscreen scrolling="no"></iframe>
+
+  <script>
+  (function () {
+    function GameLoader() {
+      this.init = function () {
+        this._gameId = "45c5530f8d3f40cdbdf6c68a85e27685";
+        this._container = document.getElementById("game");
+        this._loader = { enabled: true, sdk_version: "1.15.2", _: 55 };
+        this._hasImpression = false;
+        this._hasSuccess = false;
+        this._insertGameSDK();
+
+        // Fallback: nếu SDK parent không fire START (adblock/network), vẫn load game
+        setTimeout(function () {
+          if (!this._container_initialized) {
+            console.warn("[PARENT] fallback load game iframe (no SDK_GAME_START yet)");
+            this._loadGameLocal({ hasImpression: this._hasImpression });
+          }
+        }.bind(this), 8000);
+      };
+
+      this._insertGameSDK = function () {
+        if (!this._gameId) return;
+
+        window.GD_OPTIONS = {
+          gameId: this._gameId,
+          loader: this._loader,
+          onLoaderEvent: this._onLoaderEvent.bind(this),
+          onEvent: this._onEvent.bind(this)
+        };
+
+        var self = this;
+
+        // 1) Load SDK trang cha (CDN gốc — tránh file local bị hỏng encoding)
+        var sdk = document.createElement("script");
+        sdk.id = "gamedistribution-jssdk";
+        sdk.src = "https://html5.api.gamedistribution.com/main.min.js";
+        sdk.onload = function () {
+          console.log("[PARENT] GD SDK loaded OK");
+          // 2) Hook debug CHỈ trên trang cha (file riêng, không sửa SDK minify)
+          var hook = document.createElement("script");
+          hook.src = "js/parent-sdk-debug.js";
+          document.head.appendChild(hook);
+        };
+        sdk.onerror = function () {
+          console.error("[PARENT] failed to load GD SDK");
+          self._loadGameLocal({ hasImpression: false });
+        };
+        document.head.appendChild(sdk);
+      };
+
+      this._buildGameSrc = function (options) {
+        var base = "./rvvASMiM/index.html";
+        try {
+          if (this._bridge && this._bridge.exports && this._bridge.exports.formatTokenURLSearch) {
+            var data = {
+              parentURL: this._bridge.parentURL,
+              parentDomain: this._bridge.parentDomain,
+              topDomain: this._bridge.topDomain,
+              hasImpression: !!(options && options.hasImpression),
+              loaderEnabled: true,
+              host: window.location.hostname,
+              version: "1.5.18-local-parent"
+            };
+            return base + this._bridge.exports.formatTokenURLSearch(data);
+          }
+        } catch (e) {
+          console.warn("[PARENT] formatTokenURLSearch failed", e);
+        }
+        return base;
+      };
+
+      this._loadGame = function (options) {
+        if (this._container_initialized) return;
+        this._loadGameLocal(options);
+      };
+
+      this._loadGameLocal = function (options) {
+        if (this._container_initialized) return;
+        var gameSrc = this._buildGameSrc(options || {});
+        console.log("[PARENT] loading iframe game:", gameSrc);
+        this._container.src = gameSrc;
+        this._container.onload = this._onFrameLoaded.bind(this);
+        this._container_initialized = true;
+      };
+
+      this._onLoaderEvent = function (event) {
+        if (event.name === "LOADER_DATA") {
+          this._bridge = event.message.bridge;
+          this._game = event.message.game;
+          console.log("[PARENT] LOADER_DATA received");
+        }
+      };
+
+      this._onEvent = function (event) {
+        console.log("[PARENT] GD_OPTIONS.onEvent:", event && event.name, event);
+        switch (event.name) {
+          case "SDK_GAME_START":
+            this._loadGame({ hasImpression: this._hasImpression });
+            break;
+          case "AD_ERROR":
+          case "AD_SDK_CANCELED":
+            this._hasImpression = false || this._hasSuccess;
+            break;
+          case "ALL_ADS_COMPLETED":
+          case "COMPLETE":
+          case "USER_CLOSE":
+          case "SKIPPED":
+            this._hasImpression = true;
+            this._hasSuccess = true;
+            break;
+        }
+      };
+
+      this._onFrameLoaded = function () {
+        var container = this._container;
+        setTimeout(function () {
+          try { container.contentWindow.focus(); } catch (err) {}
+        }, 100);
+      };
+    }
+
+    new GameLoader().init();
+  })();
+  </script>
+</body>
+</html>

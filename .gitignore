@@ -1,0 +1,23 @@
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Downloaded GD iframe games (re-fetch via download_gd_iframe.py)
+rvvASMiM/
+about-a-frog
+geometry-rush
+gd-*/
+about-a-frog-*/
+geometry-rush-*/
+
+# SDK backups / duplicates (keep only js/main.min.js)
+js/main.min.js.cdn
+js/main.min.js.orig
+js/*.bak

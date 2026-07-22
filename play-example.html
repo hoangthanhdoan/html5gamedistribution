@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GD Player</title>
+</head>
+<body>
+  <script>
+    (function () {
+      // Xoá hết <script> còn lại trên trang (trừ script đang chạy)
+      var scripts = document.querySelectorAll("script");
+      for (var i = 0; i < scripts.length; i++) {
+        if (scripts[i] !== document.currentScript && scripts[i].parentNode) {
+          scripts[i].parentNode.removeChild(scripts[i]);
+        }
+      }
+
+      var s = document.createElement("script");
+      s.src = "http://localhost:8080/js/loadsdk.js";
+      s.onload = function () {
+        loadSdk(
+          "https://html5.gamedistribution.com/c5be9cc2dc6146668cc23aa83bf1bd5b/?gd_sdk_referrer_url=https://gamedistribution.com/games/about-a-frog/"
+        );
+      };
+      s.onerror = function () {
+        console.error("Không tải được loadsdk.js");
+      };
+      document.head.appendChild(s);
+    })();
+  </script>
+</body>
+</html>
