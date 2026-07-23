@@ -17,10 +17,11 @@
       }
 
       var s = document.createElement("script");
-      s.src = "http://localhost:8080/js/loadsdk.js";
+      // Production VPS — cùng origin với admanager/main.min khi loadsdk resolve jsDir()
+      s.src = "http://43.224.34.197:8080/html5/js/loadsdk.js?v=" + Date.now();
       s.onload = function () {
         loadSdk(
-          "https://html5.gamedistribution.com/c5be9cc2dc6146668cc23aa83bf1bd5b/?gd_sdk_referrer_url=https://gamedistribution.com/games/about-a-frog/"
+          "https://html5.gamedistribution.com/b6a6a26c7c69491eaac77a4d69f5d973/?gd_sdk_referrer_url=https://gamedistribution.com/games/through-the-wall-3d/"
         );
       };
       s.onerror = function () {

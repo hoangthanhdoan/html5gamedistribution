@@ -14,9 +14,10 @@ Local parent player + tools for testing GameDistribution HTML5 iframe games offl
 ## Quick start
 
 ```bash
-# from this directory
-python3 -m http.server 8080
+./start-server.sh
 # open http://localhost:8080/play-example.html
+# js:     http://localhost:8080/js/loadsdk.js
+# prod:   http://43.224.34.197:8080/html5/js/loadsdk.js
 ```
 
 ## Download a game iframe offline

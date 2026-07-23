@@ -8,16 +8,33 @@
   var STYLE_ID = "gd-loadsdk-styles";
   var FONT_ID = "gd-loadsdk-fonts";
 
-  /** Base URL của thư mục /js/ (cùng chỗ với loadsdk.js) */
+  /** Base URL của thư mục /js/ — luôn theo chỗ loadsdk.js đang được load (mọi domain) */
   function jsDir() {
-    var scripts = document.getElementsByTagName("script");
-    for (var i = scripts.length - 1; i >= 0; i--) {
-      var src = scripts[i].src || "";
-      if (/\/loadsdk\.js(\?|$)/.test(src)) {
-        return src.replace(/loadsdk\.js(\?.*)?$/, "");
+    var src = "";
+    try {
+      if (document.currentScript && document.currentScript.src) {
+        src = document.currentScript.src;
+      }
+    } catch (e0) {}
+    if (!src || !/\/loadsdk\.js(\?|$)/.test(src)) {
+      var scripts = document.getElementsByTagName("script");
+      for (var i = scripts.length - 1; i >= 0; i--) {
+        var s = scripts[i].src || "";
+        if (/\/loadsdk\.js(\?|$)/.test(s)) {
+          src = s;
+          break;
+        }
       }
     }
-    return "http://localhost:8080/js/";
+    if (src) {
+      return src.replace(/loadsdk\.js(\?.*)?$/, "");
+    }
+    // Fallback tương đối theo trang hiện tại — không gắn cứng host/port
+    try {
+      return new URL("js/", global.location.href).href;
+    } catch (e1) {
+      return "js/";
+    }
   }
 
   function localJs(name) {
@@ -112,31 +129,185 @@
     }
   }
 
-  function parseParentPlayerUrl(input) {
+  /**
+   * Nhận diện nhiều dạng URL chơi:
+   * - GD parent:  https://html5.gamedistribution.com/{32hex}/?...
+   * - GD iframe:  https://html5.gamedistribution.com/rvvASMiM/{32hex}/index.html?...
+   * - Iframe sẵn: https://html5.gamemonetize.co/{slug}/  (và html5.* tương tự)
+   */
+  function normalizeInputUrl(input) {
     var raw = String(input || "").trim();
     if (!raw) throw new Error("URL trống");
     if (raw.indexOf("//") === 0) raw = "https:" + raw;
+    if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+    return new URL(raw);
+  }
 
-    var u = new URL(raw);
-    var pathMatch = u.pathname.match(/\/([a-f0-9]{32})\/?/i);
-    if (!pathMatch) {
-      throw new Error("Không tìm thấy gameId (32 hex) trong path URL parent");
+  /** GD SDK thường cần gameId 32 hex — hash slug lạ thành dạng tương thích */
+  function toGdCompatibleId(id) {
+    var s = String(id || "");
+    if (/^[a-f0-9]{32}$/i.test(s)) return s.toLowerCase();
+    var h = 2166136261;
+    var out = "";
+    for (var i = 0; i < 32; i++) {
+      h ^= s.charCodeAt(i % Math.max(s.length, 1));
+      h = Math.imul(h, 16777619);
+      out += (h >>> 0).toString(16).slice(-1);
+    }
+    return out;
+  }
+
+  function ensureTrailingSlashUrl(href) {
+    try {
+      var u = new URL(href);
+      if (!/\.[a-z0-9]+$/i.test(u.pathname.split("/").pop() || "")) {
+        if (u.pathname.slice(-1) !== "/") u.pathname += "/";
+      }
+      return u.href;
+    } catch (e) {
+      return href;
+    }
+  }
+
+  /**
+   * @returns {{
+   *   kind: 'gd-parent'|'gd-iframe'|'iframe-direct',
+   *   provider: string,
+   *   gameId: string,
+   *   gdGameId: string,
+   *   iframeUrl: string|null,
+   *   referrerUrl: string,
+   *   parentUrl: string,
+   *   host: string,
+   *   inputUrl: string
+   * }}
+   */
+  function parsePlayUrl(input) {
+    var u = normalizeInputUrl(input);
+    var host = (u.hostname || "").toLowerCase();
+    var path = u.pathname || "/";
+    var href = u.href;
+
+    // 1) GD iframe đã dựng sẵn: /rvvASMiM/{32hex}/...
+    var gdIframe = path.match(/\/rvvASMiM\/([a-f0-9]{32})(?:\/|$)/i);
+    if (gdIframe) {
+      var gid1 = gdIframe[1].toLowerCase();
+      var iframeGd = href;
+      if (!/\/index\.html(?:\?|$)/i.test(path + u.search)) {
+        var u2 = new URL(href);
+        if (!/\/index\.html$/i.test(u2.pathname)) {
+          u2.pathname = u2.pathname.replace(/\/?$/, "/") + "index.html";
+        }
+        iframeGd = u2.href;
+      }
+      var ref1 =
+        u.searchParams.get("gd_sdk_referrer_url") ||
+        ("https://gamedistribution.com/games/" + gid1 + "/");
+      return {
+        kind: "gd-iframe",
+        provider: "gamedistribution",
+        gameId: gid1,
+        gdGameId: gid1,
+        iframeUrl: iframeGd,
+        referrerUrl: ref1,
+        parentUrl: "https://html5.gamedistribution.com/" + gid1 + "/",
+        host: host,
+        inputUrl: href
+      };
     }
 
-    var gameId = pathMatch[1].toLowerCase();
-    var referrerUrl =
-      u.searchParams.get("gd_sdk_referrer_url") ||
-      ("https://gamedistribution.com/games/" + gameId + "/");
+    // 2) GD parent player: ...gamedistribution.../{32hex}/
+    var gdParent = path.match(/\/([a-f0-9]{32})\/?/i);
+    if (host.indexOf("gamedistribution.com") !== -1 && gdParent) {
+      var gid2 = gdParent[1].toLowerCase();
+      var ref2 =
+        u.searchParams.get("gd_sdk_referrer_url") ||
+        ("https://gamedistribution.com/games/" + gid2 + "/");
+      return {
+        kind: "gd-parent",
+        provider: "gamedistribution",
+        gameId: gid2,
+        gdGameId: gid2,
+        iframeUrl: null,
+        referrerUrl: ref2,
+        parentUrl: href,
+        host: host,
+        inputUrl: href
+      };
+    }
 
-    return {
-      gameId: gameId,
-      referrerUrl: referrerUrl,
-      parentUrl: u.href,
-      host: u.hostname
-    };
+    // 3) GameMonetize / iframe URL trực tiếp
+    var slug =
+      (path.match(/\/([a-z0-9_-]{8,64})\/?/i) || [])[1] ||
+      null;
+
+    if (host.indexOf("gamemonetize") !== -1) {
+      if (!slug) throw new Error("Không tìm thấy game id trong URL GameMonetize");
+      return {
+        kind: "iframe-direct",
+        provider: "gamemonetize",
+        gameId: slug,
+        gdGameId: toGdCompatibleId(slug),
+        iframeUrl: ensureTrailingSlashUrl(href),
+        referrerUrl: "https://gamemonetize.com/",
+        parentUrl: href,
+        host: host,
+        inputUrl: href
+      };
+    }
+
+    // 4) Generic: đã là trang game iframe (index.html hoặc html5.* /{id}/)
+    var looksLikeIframeFile = /\/index\.html(?:\?|$)/i.test(path + u.search);
+    var looksLikeHtml5Host = /^html5\./i.test(host) || /\/html5\./i.test(host);
+    if (looksLikeIframeFile || (looksLikeHtml5Host && slug)) {
+      var id3 = slug || "direct";
+      if (gdParent) id3 = gdParent[1].toLowerCase();
+      return {
+        kind: "iframe-direct",
+        provider: host.replace(/^www\./, ""),
+        gameId: id3,
+        gdGameId: toGdCompatibleId(id3),
+        iframeUrl: looksLikeIframeFile ? href : ensureTrailingSlashUrl(href),
+        referrerUrl: u.origin + "/",
+        parentUrl: href,
+        host: host,
+        inputUrl: href
+      };
+    }
+
+    // 5) Fallback: 32-hex ở bất kỳ path nào → coi như GD parent
+    if (gdParent) {
+      var gid5 = gdParent[1].toLowerCase();
+      return {
+        kind: "gd-parent",
+        provider: "gamedistribution",
+        gameId: gid5,
+        gdGameId: gid5,
+        iframeUrl: null,
+        referrerUrl:
+          u.searchParams.get("gd_sdk_referrer_url") ||
+          ("https://gamedistribution.com/games/" + gid5 + "/"),
+        parentUrl: href,
+        host: host,
+        inputUrl: href
+      };
+    }
+
+    throw new Error(
+      "Không nhận diện được URL. Hỗ trợ: GD parent, GD iframe (/rvvASMiM/...), hoặc iframe trực tiếp (vd. html5.gamemonetize.co/{id}/)"
+    );
+  }
+
+  /** @deprecated alias — giữ tương thích chỗ gọi cũ */
+  function parseParentPlayerUrl(input) {
+    return parsePlayUrl(input);
   }
 
   function buildGameIframeUrl(parsed, zoneExtras) {
+    // Đã có iframe sẵn → dùng luôn
+    if (parsed && parsed.iframeUrl) return parsed.iframeUrl;
+
+    var gameId = parsed.gameId || parsed.gdGameId;
     var zone = {
       parentURL: parsed.parentUrl,
       parentDomain: "gamedistribution.com",
@@ -157,7 +328,7 @@
 
     return (
       "https://html5.gamedistribution.com/rvvASMiM/" +
-      parsed.gameId +
+      gameId +
       "/index.html?" +
       q
     );
@@ -408,16 +579,22 @@
   }
 
   /**
-   * play2 — chỉ phân tích URL + meta + dựng iframe URL
+   * play2 — phân tích URL (parent / iframe sẵn) + meta + dựng hoặc tái sử dụng iframe URL
    */
   async function play2(parentPlayerUrl, options) {
     options = options || {};
 
-    setBootProgress("parse", 38, "Đang phân tích link…", "Đọc gameId và referrer từ URL player", "—");
+    setBootProgress("parse", 38, "Đang phân tích link…", "Detect parent / iframe / provider", "—");
     await wait(220);
 
-    var parsed = parseParentPlayerUrl(parentPlayerUrl);
-    setBootProgress("parse", 48, "Đã nhận diện game", "Game ID hợp lệ", "gameId: " + parsed.gameId);
+    var parsed = parsePlayUrl(parentPlayerUrl);
+    setBootProgress(
+      "parse",
+      48,
+      "Đã nhận diện: " + parsed.kind,
+      parsed.provider + " · " + (parsed.iframeUrl ? "iframe sẵn" : "cần dựng iframe"),
+      "gameId: " + parsed.gameId
+    );
     await wait(160);
 
     setBootProgress("meta", 55, "Đang tải thông tin…", "Lấy tiêu đề & ảnh từ trang store (nếu có)", parsed.referrerUrl);
@@ -437,13 +614,30 @@
     }
     await wait(160);
 
-    setBootProgress("iframe", 78, "Dựng iframe game…", "Chuyển sang /rvvASMiM/{gameId}/", "—");
-    var iframeUrl = buildGameIframeUrl(parsed);
+    var iframeUrl;
+    if (parsed.iframeUrl) {
+      setBootProgress("iframe", 78, "Dùng URL iframe sẵn…", parsed.kind + " · không cần dựng /rvvASMiM/", "—");
+      iframeUrl = parsed.iframeUrl;
+    } else {
+      setBootProgress("iframe", 78, "Dựng iframe game…", "Chuyển sang /rvvASMiM/{gameId}/", "—");
+      iframeUrl = buildGameIframeUrl(parsed);
+    }
     setBootProgress("iframe", 86, "Iframe đã sẵn", "play2 xong — chuẩn bị gọi play()", iframeUrl.slice(0, 96) + "…");
     await wait(160);
 
-    console.log("[play2] done", { gameId: parsed.gameId, iframeUrl: iframeUrl });
-    return { gameId: parsed.gameId, iframeUrl: iframeUrl, parsed: parsed, meta: meta };
+    console.log("[play2] done", {
+      kind: parsed.kind,
+      provider: parsed.provider,
+      gameId: parsed.gameId,
+      iframeUrl: iframeUrl
+    });
+    return {
+      gameId: parsed.gdGameId || parsed.gameId,
+      displayGameId: parsed.gameId,
+      iframeUrl: iframeUrl,
+      parsed: parsed,
+      meta: meta
+    };
   }
 
   /**
@@ -458,7 +652,10 @@
 
     var gameId = options.gameId;
     if (!gameId) {
-      try { gameId = parseParentPlayerUrl(gameUrl).gameId; } catch (e) {
+      try {
+        var pPlay = parsePlayUrl(gameUrl);
+        gameId = pPlay.gdGameId || pPlay.gameId;
+      } catch (e) {
         gameId = "45c5530f8d3f40cdbdf6c68a85e27685";
       }
     }
@@ -557,18 +754,30 @@
 
     var parsedEarly;
     try {
-      parsedEarly = parseParentPlayerUrl(parentPlayerUrl);
+      parsedEarly = parsePlayUrl(parentPlayerUrl);
     } catch (err) {
       showBootError((err && err.message) || String(err));
-      setBootProgress("sdk", 0, "URL không hợp lệ", "Cần link html5.gamedistribution.com/{gameId}/", "—");
+      setBootProgress(
+        "sdk",
+        0,
+        "URL không hợp lệ",
+        "Hỗ trợ GD parent / GD iframe / iframe trực tiếp (vd. gamemonetize)",
+        "—"
+      );
       throw err;
     }
 
-    setBootProgress("sdk", 10, "Nạp SDK…", "Đang tải main.min.js từ local", localJs("main.min.js"));
+    setBootProgress(
+      "sdk",
+      10,
+      "Nạp SDK…",
+      "kind=" + parsedEarly.kind + " · " + parsedEarly.provider,
+      localJs("main.min.js")
+    );
 
     global.__gdEventHandler = null;
     global.GD_OPTIONS = {
-      gameId: parsedEarly.gameId,
+      gameId: parsedEarly.gdGameId || parsedEarly.gameId,
       loader: { enabled: true, sdk_version: "1.15.2", _: 55 },
       onEvent: function (event) {
         console.log("[loadSdk] onEvent:", event && event.name, event);
@@ -589,7 +798,13 @@
         ensureAdManager();
       }
       ensureAdManager();
-      setBootProgress("sdk", 30, "SDK + AdManager sẵn sàng", "Chuyển sang phân tích URL (play2)", "gameId: " + parsedEarly.gameId);
+      setBootProgress(
+        "sdk",
+        30,
+        "SDK + AdManager sẵn sàng",
+        "Chuyển sang phân tích URL (play2)",
+        "gameId: " + parsedEarly.gameId + " · " + parsedEarly.kind
+      );
       await wait(200);
 
       var result = await play2(parentPlayerUrl, options);
@@ -621,4 +836,6 @@
   global.play2 = play2;
   global.play = play;
   global.clearPage = clearPage;
+  global.parsePlayUrl = parsePlayUrl;
+  global.parseParentPlayerUrl = parseParentPlayerUrl;
 })(typeof window !== "undefined" ? window : this);

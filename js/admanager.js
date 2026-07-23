@@ -2,7 +2,7 @@
  * AdManager — mock ads for local parent player.
  *
  * - isReady() luôn true
- * - show() → alert(inter+test|reward+test) → PAUSE/START events
+ * - show() → inter: alert; reward: confirm OK/Cancel → PAUSE / COMPLETE|ERROR / START
  * - Patch sâu gdsdk.showAd (instance + prototype) + giữ re-patch
  * - Nếu midroll vẫn lọt SDK thật và AD_ERROR → vẫn alert mock (recovery)
  */
@@ -26,6 +26,24 @@
     return kind === "reward" ? "reward+test" : "inter+test";
   }
 
+  /** Forward event vào game iframe (protocol gd-sdk-on-event) — backup nếu onEvent chain lệch */
+  function forwardToGameFrame(event) {
+    try {
+      var iframe = document.getElementById("game");
+      if (!iframe || !iframe.contentWindow) return;
+      var origin = "*";
+      try {
+        origin = new URL(iframe.src).origin;
+      } catch (e0) {}
+      iframe.contentWindow.postMessage(
+        { type: "gd-sdk-on-event", event: event },
+        origin === "null" ? "*" : origin
+      );
+    } catch (e) {
+      console.warn("[AdManager] forwardToGameFrame error", e);
+    }
+  }
+
   function emit(name, extra) {
     var event = { name: name, mock: true };
     if (extra) {
@@ -41,6 +59,8 @@
     } catch (e) {
       console.warn("[AdManager] onEvent error", e);
     }
+    // Game iframe nghe qua postMessage, không phải window.gdsdk
+    forwardToGameFrame(event);
     return event;
   }
 
@@ -58,22 +78,35 @@
    * @param {*} adType
    * @param {function|object} [callbackOrOptions]
    * @param {{ silentEvents?: boolean }} [flags] silentEvents=true khi recovery từ AD_ERROR
+   *
+   * Reward mock:
+   *   OK     → thành công: SDK_REWARDED_WATCH_COMPLETE + SDK_GAME_START
+   *   Cancel → thất bại:   AD_ERROR (+ AD_SDK_CANCELED) + SDK_GAME_START
+   *
+   * Inter mock: alert OK → SDK_GAME_START (không có reward event)
    */
   function mockShowAd(adType, callbackOrOptions, flags) {
     flags = flags || {};
     var kind = normalizeType(adType);
     var label = alertLabel(kind);
     var options = null;
-    var callback = null;
+    var onSuccess = null;
+    var onError = null;
 
     if (typeof callbackOrOptions === "function") {
-      callback = callbackOrOptions;
+      onSuccess = callbackOrOptions;
     } else if (callbackOrOptions && typeof callbackOrOptions === "object") {
       options = callbackOrOptions;
-      callback =
+      onSuccess =
         options.callback ||
         options.onComplete ||
         options.onSuccess ||
+        options.onRewarded ||
+        null;
+      onError =
+        options.onError ||
+        options.onFail ||
+        options.onCancel ||
         null;
     }
 
@@ -86,6 +119,7 @@
 
     inMock = true;
     lastMockAt = Date.now();
+    var success = true;
     try {
       if (!flags.silentEvents) {
         emit("SDK_GAME_PAUSE", {
@@ -93,24 +127,54 @@
         });
       }
 
-      alert(label);
+      if (kind === "reward") {
+        // OK = xem xong / Cancel = bỏ hoặc lỗi
+        success = confirm(
+          label +
+            "\n\nOK = xem video thành công (SDK_REWARDED_WATCH_COMPLETE)\n" +
+            "Cancel = thất bại / hủy (AD_ERROR)"
+        );
+      } else {
+        alert(label);
+        success = true;
+      }
 
       if (!flags.silentEvents) {
-        if (kind === "reward") {
+        if (kind === "reward" && success) {
           emit("SDK_REWARDED_WATCH_COMPLETE", { adType: "rewarded" });
         }
+        if (kind === "reward" && !success) {
+          emit("AD_SDK_CANCELED", { adType: "rewarded", message: "mock cancel" });
+          emit("AD_ERROR", {
+            adType: "rewarded",
+            message: "mock rewarded failed / canceled"
+          });
+        }
         emit("SDK_GAME_START", {
-          adType: kind === "reward" ? "rewarded" : "interstitial"
+          adType: kind === "reward" ? "rewarded" : "interstitial",
+          rewarded: kind === "reward" ? success : undefined
         });
       }
 
-      invokeMaybe(callback, [{ name: "SDK_GAME_START", mock: true, kind: kind }]);
-      if (options) invokeMaybe(options.onFinish || options.afterAd);
+      if (success) {
+        invokeMaybe(onSuccess, [
+          { name: "SDK_REWARDED_WATCH_COMPLETE", mock: true, kind: kind, ok: true }
+        ]);
+        if (options) invokeMaybe(options.onFinish || options.afterAd, [{ ok: true }]);
+      } else {
+        invokeMaybe(onError, [
+          { name: "AD_ERROR", mock: true, kind: kind, ok: false }
+        ]);
+        if (options) invokeMaybe(options.onFinish || options.afterAd, [{ ok: false }]);
+      }
     } finally {
       inMock = false;
     }
 
-    return Promise.resolve({ ok: true, kind: kind, label: label });
+    if (success) {
+      return Promise.resolve({ ok: true, kind: kind, label: label });
+    }
+    return Promise.reject({ ok: false, kind: kind, label: label, reason: "canceled" });
   }
 
   mockShowAd[MOCK_FLAG] = true;
@@ -204,7 +268,7 @@
     opts.onEvent = function (event) {
       var name = event && event.name;
 
-      // Midroll/preroll vẫn đi SDK thật → AD_ERROR: vẫn cho user thấy mock alert
+      // Fallback: ad vẫn lọt SDK thật → AD_ERROR
       if (
         name === "AD_ERROR" &&
         !inMock &&
@@ -214,10 +278,13 @@
         var pos =
           (event.data && (event.data.adPosition || event.data.adType)) ||
           event.adPosition ||
+          event.adType ||
           "interstitial";
-        console.warn("[AdManager] AD_ERROR recovery → mock alert", event.message || event);
+        var isReward = String(pos).toLowerCase().indexOf("reward") !== -1;
+        console.warn("[AdManager] AD_ERROR recovery → mock", pos, event.message || event);
         try {
-          mockShowAd(pos, null, { silentEvents: true });
+          // Reward: emit đủ event để game nhận callback; inter: chỉ alert (tránh double START)
+          mockShowAd(pos, null, { silentEvents: !isReward });
         } catch (e) {
           console.warn("[AdManager] recovery failed", e);
         }
@@ -227,6 +294,45 @@
     };
     opts.__adManagerOnEventWrapped = true;
     console.log("[AdManager] wrapped GD_OPTIONS.onEvent (AD_ERROR recovery)");
+  }
+
+  /**
+   * Game iframe gọi showAd qua postMessage {type:'gd-sdk', method:'showAd'},
+   * SDK parent gọi instance nội bộ (không phải window.gdsdk.showAd) → lọt gd-adflow thật.
+   * Chặn ở capture phase và chuyển sang mock.
+   */
+  function installFrameShowAdIntercept() {
+    if (global.__ADMANAGER_FRAME_SHOWAD__) return;
+    global.__ADMANAGER_FRAME_SHOWAD__ = true;
+
+    window.addEventListener(
+      "message",
+      function (ev) {
+        var data = ev.data;
+        if (!data || typeof data !== "object") return;
+        if (data.type !== "gd-sdk" || data.method !== "showAd") return;
+
+        ev.stopImmediatePropagation();
+
+        var opts = data.options || {};
+        var adType = opts.adType;
+        var params = opts.params;
+        if (adType == null) {
+          try {
+            var vals = Object.values(opts);
+            if (vals.length) {
+              adType = vals[0];
+              if (params == null && vals.length > 1) params = vals[1];
+            }
+          } catch (e1) {}
+        }
+
+        console.log("[AdManager] intercepted frame postMessage showAd", adType, params);
+        mockShowAd(adType, params || opts);
+      },
+      true
+    );
+    console.log("[AdManager] installed gd-sdk frame showAd intercept");
   }
 
   function installGdsdkSetterTrap() {
@@ -266,6 +372,7 @@
     show: mockShowAd,
     install: function () {
       installGdsdkSetterTrap();
+      installFrameShowAdIntercept();
       wrapGdOptionsOnEvent();
       patchAll();
       if (!global.__ADMANAGER_PATCH_TIMER__) {
