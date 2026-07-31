@@ -18,10 +18,11 @@
 
       var s = document.createElement("script");
       // Production VPS — cùng origin với admanager/main.min khi loadsdk resolve jsDir()
-      s.src = "http://43.224.34.197:8080/html5/js/loadsdk.js?v=" + Date.now();
+      s.src = "https://itanlianphilip.io.vn/html5/js/loadsdk.js?v=" + Date.now();
       s.onload = function () {
+        // Mặc định: splash tối giản. Debug checklist: loadSdk(url, { debug: true }) hoặc ?debug=1
         loadSdk(
-          "https://html5.gamedistribution.com/b6a6a26c7c69491eaac77a4d69f5d973/?gd_sdk_referrer_url=https://gamedistribution.com/games/through-the-wall-3d/"
+          "https://html5.gamemonetize.co/l6maeoq1rjvfimmos7s05z0ozksr4v40/"
         );
       };
       s.onerror = function () {

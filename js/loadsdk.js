@@ -73,10 +73,39 @@
     '@keyframes gdPulseDot{0%,100%{box-shadow:0 0 0 0 rgba(94,184,255,.45)}50%{box-shadow:0 0 0 6px rgba(94,184,255,0)}}' +
     '.gd-boot__meta{margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11px;color:var(--muted);word-break:break-all;line-height:1.5}' +
     '.gd-boot__error{margin-top:14px;padding:12px 14px;border-radius:10px;background:rgba(255,107,122,.1);border:1px solid rgba(255,107,122,.35);color:#ffb3bb;font-size:.88rem;display:none}' +
-    '.gd-boot__error.is-visible{display:block}';
+    '.gd-boot__error.is-visible{display:block}' +
+    /* Production splash — tối giản, không checklist/meta */
+    '.gd-boot--prod .gd-boot__card{width:min(320px,calc(100vw - 32px));padding:32px 28px 28px;text-align:center}' +
+    '.gd-boot--prod .gd-boot__eyebrow{margin-bottom:14px}' +
+    '.gd-boot--prod .gd-boot__title{font-size:1.2rem;min-height:0}' +
+    '.gd-boot--prod .gd-boot__sub{margin-bottom:20px;min-height:0}' +
+    '.gd-boot--prod .gd-boot__steps,.gd-boot--prod .gd-boot__meta,.gd-boot--prod .gd-boot__thumb-wrap{display:none!important}' +
+    '.gd-boot--prod .gd-boot__bar{margin-bottom:0}';
+
+  /** false = production splash; true = checklist debug UI */
+  var bootDebug = false;
+
+  function resolveDebugFlag(options) {
+    options = options || {};
+    if (options.debug === true || options.debug === 1 || options.debug === "1") return true;
+    if (options.debug === false || options.debug === 0 || options.debug === "0") return false;
+    try {
+      var q = new URLSearchParams(global.location && global.location.search);
+      var d = q.get("debug");
+      if (d === "1" || d === "true" || d === "yes") return true;
+      if (d === "0" || d === "false" || d === "no") return false;
+    } catch (e) {}
+    return false;
+  }
 
   function wait(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  /** Artificial delay chỉ khi debug — production bỏ chờ giả */
+  function bootWait(ms) {
+    if (!bootDebug) return Promise.resolve();
+    return wait(ms);
   }
 
   function injectFonts() {
@@ -360,7 +389,7 @@
 
   function createBootUI() {
     var root = document.createElement("div");
-    root.className = "gd-boot";
+    root.className = "gd-boot" + (bootDebug ? "" : " gd-boot--prod");
     root.id = "gd-boot";
 
     var grid = document.createElement("div");
@@ -372,17 +401,17 @@
 
     var eyebrow = document.createElement("div");
     eyebrow.className = "gd-boot__eyebrow";
-    eyebrow.textContent = "GameDistribution Player";
+    eyebrow.textContent = bootDebug ? "GameDistribution Player" : "Loading";
 
     var title = document.createElement("h1");
     title.className = "gd-boot__title";
     title.id = "gd-boot-title";
-    title.textContent = "Đang chuẩn bị…";
+    title.textContent = bootDebug ? "Đang chuẩn bị…" : "Loading game…";
 
     var sub = document.createElement("p");
     sub.className = "gd-boot__sub";
     sub.id = "gd-boot-sub";
-    sub.textContent = "Nạp SDK và chuẩn bị phiên chơi";
+    sub.textContent = bootDebug ? "Nạp SDK và chuẩn bị phiên chơi" : "Please wait";
 
     var thumb = document.createElement("div");
     thumb.className = "gd-boot__thumb-wrap";
@@ -394,35 +423,6 @@
     barInner.id = "gd-boot-bar";
     bar.appendChild(barInner);
 
-    var steps = document.createElement("ul");
-    steps.className = "gd-boot__steps";
-    steps.id = "gd-boot-steps";
-
-    var stepDefs = [
-      { id: "sdk", label: "Nạp SDK local" },
-      { id: "parse", label: "Phân tích URL player" },
-      { id: "meta", label: "Lấy thông tin game" },
-      { id: "iframe", label: "Dựng đường dẫn iframe" },
-      { id: "launch", label: "Khởi chạy game (play)" }
-    ];
-    for (var i = 0; i < stepDefs.length; i++) {
-      var li = document.createElement("li");
-      li.setAttribute("data-step", stepDefs[i].id);
-      li.className = "is-pending";
-      var dot = document.createElement("span");
-      dot.className = "gd-boot__dot";
-      var label = document.createElement("span");
-      label.textContent = stepDefs[i].label;
-      li.appendChild(dot);
-      li.appendChild(label);
-      steps.appendChild(li);
-    }
-
-    var meta = document.createElement("div");
-    meta.className = "gd-boot__meta";
-    meta.id = "gd-boot-meta";
-    meta.textContent = "—";
-
     var err = document.createElement("div");
     err.className = "gd-boot__error";
     err.id = "gd-boot-error";
@@ -432,13 +432,52 @@
     card.appendChild(sub);
     card.appendChild(thumb);
     card.appendChild(bar);
-    card.appendChild(steps);
-    card.appendChild(meta);
+
+    if (bootDebug) {
+      var steps = document.createElement("ul");
+      steps.className = "gd-boot__steps";
+      steps.id = "gd-boot-steps";
+
+      var stepDefs = [
+        { id: "sdk", label: "Nạp SDK local" },
+        { id: "parse", label: "Phân tích URL player" },
+        { id: "meta", label: "Lấy thông tin game" },
+        { id: "iframe", label: "Dựng đường dẫn iframe" },
+        { id: "launch", label: "Khởi chạy game (play)" }
+      ];
+      for (var i = 0; i < stepDefs.length; i++) {
+        var li = document.createElement("li");
+        li.setAttribute("data-step", stepDefs[i].id);
+        li.className = "is-pending";
+        var dot = document.createElement("span");
+        dot.className = "gd-boot__dot";
+        var label = document.createElement("span");
+        label.textContent = stepDefs[i].label;
+        li.appendChild(dot);
+        li.appendChild(label);
+        steps.appendChild(li);
+      }
+
+      var meta = document.createElement("div");
+      meta.className = "gd-boot__meta";
+      meta.id = "gd-boot-meta";
+      meta.textContent = "—";
+
+      card.appendChild(steps);
+      card.appendChild(meta);
+    }
+
     card.appendChild(err);
     root.appendChild(grid);
     root.appendChild(card);
     document.body.appendChild(root);
     return root;
+  }
+
+  function prodBootCopy(percent) {
+    if (percent >= 90) return { title: "Starting…", sub: "Almost ready" };
+    if (percent >= 50) return { title: "Loading game…", sub: "Please wait" };
+    return { title: "Loading…", sub: "Please wait" };
   }
 
   function setBootProgress(stepId, percent, titleText, subText, metaText) {
@@ -449,8 +488,17 @@
     var steps = document.querySelectorAll("#gd-boot-steps li");
     var order = ["sdk", "parse", "meta", "iframe", "launch"];
     var idx = order.indexOf(stepId);
+    var pct = Math.max(0, Math.min(100, percent));
 
-    if (bar) bar.style.width = Math.max(0, Math.min(100, percent)) + "%";
+    if (bar) bar.style.width = pct + "%";
+
+    if (!bootDebug) {
+      var copy = prodBootCopy(pct);
+      if (titleEl) titleEl.textContent = copy.title;
+      if (subEl) subEl.textContent = copy.sub;
+      return;
+    }
+
     if (titleText && titleEl) titleEl.textContent = titleText;
     if (subText && subEl) subEl.textContent = subText;
     if (metaText != null && metaEl) metaEl.textContent = metaText;
@@ -466,6 +514,7 @@
   }
 
   function setBootThumb(url) {
+    if (!bootDebug) return;
     var wrap = document.getElementById("gd-boot-thumb");
     if (!wrap || !url) return;
     wrap.classList.add("has-img");
@@ -585,7 +634,7 @@
     options = options || {};
 
     setBootProgress("parse", 38, "Đang phân tích link…", "Detect parent / iframe / provider", "—");
-    await wait(220);
+    await bootWait(220);
 
     var parsed = parsePlayUrl(parentPlayerUrl);
     setBootProgress(
@@ -595,11 +644,16 @@
       parsed.provider + " · " + (parsed.iframeUrl ? "iframe sẵn" : "cần dựng iframe"),
       "gameId: " + parsed.gameId
     );
-    await wait(160);
+    await bootWait(160);
 
     setBootProgress("meta", 55, "Đang tải thông tin…", "Lấy tiêu đề & ảnh từ trang store (nếu có)", parsed.referrerUrl);
     var meta = null;
-    if (parsed.referrerUrl && parsed.referrerUrl.indexOf("gamedistribution.com") !== -1) {
+    // Meta store chỉ khi debug — production vào game nhanh hơn
+    if (
+      bootDebug &&
+      parsed.referrerUrl &&
+      parsed.referrerUrl.indexOf("gamedistribution.com") !== -1
+    ) {
       meta = await Promise.race([
         fetchStoreMeta(parsed.referrerUrl),
         wait(2500).then(function () { return null; })
@@ -612,7 +666,7 @@
     } else {
       setBootProgress("meta", 68, "Sẵn sàng", "Bỏ qua meta store", "gameId: " + parsed.gameId);
     }
-    await wait(160);
+    await bootWait(160);
 
     var iframeUrl;
     if (parsed.iframeUrl) {
@@ -623,7 +677,7 @@
       iframeUrl = buildGameIframeUrl(parsed);
     }
     setBootProgress("iframe", 86, "Iframe đã sẵn", "play2 xong — chuẩn bị gọi play()", iframeUrl.slice(0, 96) + "…");
-    await wait(160);
+    await bootWait(160);
 
     console.log("[play2] done", {
       kind: parsed.kind,
@@ -743,10 +797,11 @@
 
   /**
    * loadSdk — entry chính
-   * clear UI → inject CSS → tạo UI động → nạp SDK local → play2 → play
+   * options.debug / ?debug=1 → checklist UI; mặc định production splash tối giản
    */
   async function loadSdk(parentPlayerUrl, options) {
     options = options || {};
+    bootDebug = resolveDebugFlag(options);
 
     clearPage();
     injectStyles();
@@ -780,7 +835,7 @@
       gameId: parsedEarly.gdGameId || parsedEarly.gameId,
       loader: { enabled: true, sdk_version: "1.15.2", _: 55 },
       onEvent: function (event) {
-        console.log("[loadSdk] onEvent:", event && event.name, event);
+        if (bootDebug) console.log("[loadSdk] onEvent:", event && event.name, event);
         if (typeof global.__gdEventHandler === "function") {
           try { global.__gdEventHandler(event); } catch (e) {}
         }
@@ -805,7 +860,7 @@
         "Chuyển sang phân tích URL (play2)",
         "gameId: " + parsedEarly.gameId + " · " + parsedEarly.kind
       );
-      await wait(200);
+      await bootWait(200);
 
       var result = await play2(parentPlayerUrl, options);
 
